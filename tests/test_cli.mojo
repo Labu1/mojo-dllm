@@ -391,6 +391,83 @@ def test_docs_table_lists_only_declared_run_flags() raises:
     assert_equal(seen, len(declared))
 
 
+def test_docs_synopsis_names_declared_flags() raises:
+    var doc: String
+    with open("docs/cli.md", "r") as f:
+        doc = f.read()
+    var problems = String()
+    for command in List[String](["run", "tokenize", "inspect", "logits"]):
+        # The synopsis is the first ```text block. An entry starts with
+        # "mojo-dllm COMMAND " and continues on the lines that start with a
+        # space, as the logits entry does.
+        var text = String()
+        var found = False
+        var in_block = False
+        var inside = False
+        for raw in doc.split("\n"):
+            var line = String(raw)
+            if not in_block:
+                if line.startswith("```text"):
+                    in_block = True
+                continue
+            if line.startswith("```"):
+                break
+            if line.startswith("mojo-dllm "):
+                inside = line.startswith("mojo-dllm " + command + " ")
+                if inside:
+                    found = True
+                    text += line
+            elif inside and line.startswith(" "):
+                text += " " + line
+            else:
+                inside = False
+        if not found:
+            problems += (
+                "docs/cli.md has no synopsis line for '" + command + "'\n"
+            )
+            continue
+        var cleaned = text.replace("[", " ")
+        for mark in List[String](["]", "(", ")", "|"]):
+            cleaned = cleaned.replace(mark, " ")
+        var named = List[String]()
+        for token in cleaned.split(" "):
+            var word = String(token)
+            if word.startswith("--"):
+                named.append(String(word[byte=2:]))
+        var declared = command_spec(command).declared()
+        for name in named:
+            var known = False
+            for flag in declared:
+                if flag == name:
+                    known = True
+            if not known:
+                problems += (
+                    "docs/cli.md synopsis for '"
+                    + command
+                    + "' names undeclared --"
+                    + name
+                    + "\n"
+                )
+        # The run line ends in [options] and leaves the rest to the flag
+        # table, so for run the check is one-sided.
+        if command == "run":
+            continue
+        for flag in declared:
+            var listed = False
+            for name in named:
+                if name == flag:
+                    listed = True
+            if not listed:
+                problems += (
+                    "docs/cli.md synopsis for '"
+                    + command
+                    + "' omits --"
+                    + flag
+                    + "\n"
+                )
+    assert_equal(problems, "")
+
+
 def test_help_routing() raises:
     for command in List[String](["", "help", "--help", "-h"]):
         assert_true(is_top_level_help(command))

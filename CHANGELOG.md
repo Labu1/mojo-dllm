@@ -33,6 +33,8 @@ semantic versioning (0.y: minor bumps may break things).
 - `./mojo-dllm run --prompt-file PATH` passes the prompt file to the binary (issue #125); `-` reads standard input. A
   prompt word together with `--prompt-file` is a usage error, and a missing file or a directory stops the launcher
   before it builds the binary or downloads a model.
+- `tests/test_cli.mojo` checks the synopsis block at the top of `docs/cli.md` against each command's declared flags,
+  so a flag added to `tokenize`, `inspect` or `logits` fails the tests until the synopsis names it (issue #100).
 
 ### Fixed
 
