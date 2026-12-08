@@ -64,7 +64,7 @@ jobs:
 
       - name: shellcheck
         if: ${{ !cancelled() }}
-        run: shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh .githooks/*
+        run: shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh scripts/review/*.sh .githooks/*
 
       - name: yamllint
         if: ${{ !cancelled() }}

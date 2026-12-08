@@ -19,8 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 FAKE_MOJO = r"""#!/usr/bin/env bash
 # fake `mojo build ... FILE -o OUT`: OUT prints a TestSuite summary with the count FILE declares on its first line.
 while [ "$#" -gt 0 ]; do
-  case "$1" in -I) shift 2 ;; -o) out="$2"; shift 2 ;; --target-accelerator) shift 2 ;; build|-Werror) shift ;; *) file="$1"; shift ;; esac
+  case "$1" in -I|-D|--target-accelerator) shift 2 ;; -o) out="$2"; shift 2 ;; build|-Werror) shift ;; *) file="$1"; shift ;; esac
 done
+printf '%s\n' "$file" >> "$STUB_LOG"
 declared="$(head -n 1 "$file")"
 mkdir -p "$(dirname "$out")"
 case "$declared" in
@@ -46,6 +47,7 @@ class Tree:
         self.mojo = tmp / "fake-mojo"
         self.mojo.write_text(FAKE_MOJO)
         self.mojo.chmod(0o755)
+        self.build_log = tmp / "build.log"
 
     def test_file(self, name: str, declaration: str) -> None:
         (self.root / "tests" / f"{name}.mojo").write_text(declaration + "\n")
@@ -62,9 +64,16 @@ class Tree:
                 path.write_text(text)
 
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
-        e = {**os.environ, "MOJO": str(self.mojo), "MOJO_DLLM_GPU_ARCH": "sm_80", **env}
-        return subprocess.run(["bash", str(self.root / "scripts/run-tests.sh")], env=e, capture_output=True,
-                              text=True, timeout=120)
+        e = {**os.environ, "MOJO": str(self.mojo), "MOJO_DLLM_GPU_ARCH": "sm_80", "STUB_LOG": str(self.build_log)}
+        for name in ("TEST_DIR", "TEST_FILE", "UPDATE_TEST_COUNT"):
+            e.pop(name, None)
+        e.update(env)
+        self.build_log.write_text("")
+        return subprocess.run(["bash", str(self.root / "scripts/run-tests.sh")], cwd=self.root.parent,
+                              env=e, capture_output=True, text=True, timeout=120)
+
+    def built(self) -> list[str]:
+        return self.build_log.read_text().splitlines()
 
     def pinned(self, name: str) -> str:
         return (self.root / "tests" / name).read_text()
@@ -128,6 +137,55 @@ def test_the_total_pin_still_fails_on_its_own(tree: Tree) -> None:
     tree.pin(9, "test_a 3\ntest_b 2\n")
     p = tree.run()
     assert p.returncode == 1 and "5 tests passed but" in p.stderr and "pins 9" in p.stderr
+    assert tree.built() == ["tests/test_a.mojo", "tests/test_b.mojo"]
+
+
+def test_test_file_builds_only_the_requested_file_and_skips_both_pins(tree: Tree) -> None:
+    tree.pin(999, "test_a 999\n")
+    p = tree.run(TEST_FILE="tests/test_a.mojo")
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines()[-1] == "OK: 3 tests passed in tests/test_a.mojo; pin NOT checked (TEST_FILE run)"
+    assert tree.built() == ["tests/test_a.mojo"]
+    assert tree.pinned("test-count.txt") == "999\n"
+    assert tree.pinned("test-counts.txt") == "test_a 999\n"
+
+
+def test_test_file_refuses_to_update_the_pins(tree: Tree) -> None:
+    p = tree.run(TEST_FILE="tests/test_a.mojo", UPDATE_TEST_COUNT="1")
+    assert p.returncode == 2
+    assert "TEST_FILE and UPDATE_TEST_COUNT=1 cannot be combined: the pin counts every file" in p.stderr
+    assert tree.built() == []
+    assert tree.pinned("test-count.txt") == "5\n"
+    assert tree.pinned("test-counts.txt") == "test_a 3\ntest_b 2\n"
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        ("tests/test_missing.mojo", "TEST_FILE tests/test_missing.mojo does not exist"),
+        ("tests/test-count.txt", "TEST_FILE must name a test_*.mojo file, got tests/test-count.txt"),
+        ("", "TEST_FILE must name a test_*.mojo file"),
+    ],
+    ids=["missing", "wrong-name", "empty"],
+)
+def test_test_file_validates_the_path_before_building(tree: Tree, path: str, error: str) -> None:
+    p = tree.run(TEST_FILE=path)
+    assert p.returncode == 2
+    assert error in p.stderr
+    assert tree.built() == []
+
+
+@pytest.mark.parametrize(
+    ("declaration", "counts"),
+    [("# fails", "passed=2, failed=1"), ("# tests: 0", "passed=0, failed=0")],
+    ids=["failed", "zero-tests"],
+)
+def test_test_file_still_refuses_failed_or_empty_runs(tree: Tree, declaration: str, counts: str) -> None:
+    tree.test_file("test_a", declaration)
+    p = tree.run(TEST_FILE="tests/test_a.mojo")
+    assert p.returncode == 1
+    assert counts in p.stderr and "OK:" not in p.stdout
+    assert tree.built() == ["tests/test_a.mojo"]
 
 
 def test_the_pin_file_order_does_not_matter(tree: Tree) -> None:

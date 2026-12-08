@@ -989,6 +989,15 @@ def test_json_reports_steps_taken_and_the_stop_reason() raises:
     )
 
 
+def test_json_reports_exhausted_max_steps_stop() raises:
+    var res = GenResult()
+    res.forward_passes = 64
+    res.stop_reason = "max_steps"
+    assert_equal(
+        stop_json(res), ', "steps_taken": 64, "stop_reason": "max_steps"'
+    )
+
+
 def test_csv_flags_of_logits_are_checked() raises:
     var message = _check(
         "logits",

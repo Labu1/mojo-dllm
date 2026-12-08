@@ -209,7 +209,7 @@ def test_every_command_ci_runs_is_in_ci_local() -> None:
 
 def test_ci_local_runs_no_gate_that_ci_lacks() -> None:
     ci = gates(" ".join(ci_commands()))
-    local = gates(re.sub(r'step "[^"]*"', "step", CI_LOCAL.read_text()))      # a step label names no gate
+    local = gates(re.sub(r'step (?:[a-z0-9-]+ )?"[^"]*"', "step", CI_LOCAL.read_text()))
     extra = {g for g in local - ci if not g.startswith(LOCAL_ONLY)}
     assert extra == set()
     assert gates(" ".join(ci_commands())) - local == set()
@@ -224,7 +224,7 @@ if [ -n "${STUB_FAIL:-}" ] && [[ "$(basename "$0") $*" == *"$STUB_FAIL"* ]]; the
 if [ "$(basename "$0")" = nvidia-smi ]; then printf '%s' "${STUB_GPU:-}"; fi
 exit 0
 """
-STUB_TOOLS = ("uv", "fakemojo", "shellcheck", "markdownlint-cli2", "mdbook", "gh", "nvidia-smi", "python3")
+STUB_TOOLS = ("uv", "fakemojo", "shellcheck", "markdownlint-cli2", "mdbook", "gh", "nvidia-smi", "python3", "never_called")
 STUB_SCRIPTS = (
     "check_hygiene.sh",
     "check_format.sh",
@@ -243,13 +243,23 @@ REAL_TOOLS = ("bash", "basename", "dirname", "git", "sha256sum", "grep", "timeou
 
 
 def run_ci_local(
-    tmp_path: Path, *args: str, fail: str = "", gpu: str = "", without: tuple[str, ...] = ()
+    tmp_path: Path,
+    *args: str,
+    fail: str = "",
+    gpu: str = "",
+    without: tuple[str, ...] = (),
+    injected_step: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """scripts/ci-local.sh copied into a scratch repository whose scripts and tools are stubs. Returns the result
     and the stub log, one line per call."""
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
-    (repo / "scripts" / "ci-local.sh").write_bytes(CI_LOCAL.read_bytes())
+    script = CI_LOCAL.read_text()
+    if injected_step is not None:
+        first_step = 'step hygiene "hygiene (secrets, employer name)" hygiene'
+        assert first_step in script
+        script = script.replace(first_step, f"{injected_step}\n{first_step}", 1)
+    (repo / "scripts" / "ci-local.sh").write_text(script)
     stubs = tmp_path / "bin"
     stubs.mkdir()
     for name in STUB_SCRIPTS:
@@ -279,6 +289,31 @@ def run_ci_local(
 
 def summary(result: subprocess.CompletedProcess[str]) -> list[str]:
     return result.stdout.split("==> summary", 1)[1].splitlines()[1:]
+
+
+@pytest.mark.parametrize(
+    ("injected_step", "expected_error"),
+    [
+        ('step "forgot the id" never_called', "needs an id, label, and command"),
+        ('step not-a-gate "unknown step" never_called', "invalid step id 'not-a-gate'"),
+        ('step build "missing command"', "needs an id, label, and command"),
+    ],
+)
+def test_ci_local_rejects_steps_without_a_valid_id_or_command(
+    tmp_path: Path, injected_step: str, expected_error: str
+) -> None:
+    result, calls = run_ci_local(tmp_path, injected_step=injected_step)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert expected_error in result.stderr
+    expected_failure = (
+        "  FAIL  malformed step call"
+        if expected_error.startswith("needs")
+        else "  FAIL  invalid step id 'not-a-gate'"
+    )
+    assert expected_failure in summary(result)
+    assert not any(call.startswith("never_called") for call in calls)
+    assert "  PASS  docs build + links" in summary(result)
+    assert summary(result)[-1] == "ci-local: 1 step(s) failed"
 
 
 def test_ci_local_passes_when_every_step_passes(tmp_path: Path) -> None:

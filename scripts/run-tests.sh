@@ -5,7 +5,10 @@
 #   scripts/run-tests.sh            run all, compare with tests/test-count.txt and tests/test-counts.txt
 #   UPDATE_TEST_COUNT=1 scripts/run-tests.sh   rewrite both pins after adding tests
 #   TEST_DIR=tests/gpu scripts/run-tests.sh     another directory, with its own pins
+#   TEST_FILE=tests/test_args.mojo scripts/run-tests.sh   one file, pin not checked
 #   scripts/run-tests.sh --update-golden        let tests/test_golden.mojo rewrite golden-generation.tsv
+#
+# Relative TEST_FILE paths are resolved from the repository root.
 #
 # An UPDATE_GOLDEN=1 in the environment is dropped (and said so): test_golden.mojo rewrites its golden and then
 # compares against what it wrote, so with the variable exported every run would pass by construction.
@@ -39,15 +42,31 @@ esac
 cd "$(dirname "$0")/.." || exit 1
 # The compiler is the one uv.lock pins; MOJO replaces it (see scripts/build.sh).
 MOJO="${MOJO:-uv run --frozen mojo}"
-mkdir -p build/tests
 
 test_dir="${TEST_DIR:-tests}"
-files=("$test_dir"/test_*.mojo)
-if [ "${#files[@]}" -eq 0 ] || [ ! -e "${files[0]}" ]; then
-    echo "FAIL: no test files found under $test_dir/" >&2
-    exit 1
+if [[ -v TEST_FILE ]]; then
+    if [ "${UPDATE_TEST_COUNT:-0}" = "1" ]; then
+        echo "FAIL: TEST_FILE and UPDATE_TEST_COUNT=1 cannot be combined: the pin counts every file" >&2
+        exit 2
+    fi
+    if [[ "${TEST_FILE##*/}" != test_*.mojo ]]; then
+        echo "FAIL: TEST_FILE must name a test_*.mojo file, got $TEST_FILE" >&2
+        exit 2
+    fi
+    if [ ! -f "$TEST_FILE" ]; then
+        echo "FAIL: TEST_FILE $TEST_FILE does not exist" >&2
+        exit 2
+    fi
+    files=("$TEST_FILE")
+else
+    files=("$test_dir"/test_*.mojo)
+    if [ "${#files[@]}" -eq 0 ] || [ ! -e "${files[0]}" ]; then
+        echo "FAIL: no test files found under $test_dir/" >&2
+        exit 1
+    fi
 fi
 
+mkdir -p build/tests
 total_passed=0
 declare -A per_file=()
 failed_files=()
@@ -77,6 +96,11 @@ done
 if [ "${#failed_files[@]}" -gt 0 ]; then
     printf 'FAIL: %s\n' "${failed_files[@]}" >&2
     exit 1
+fi
+
+if [[ -v TEST_FILE ]]; then
+    printf 'OK: %d tests passed in %s; pin NOT checked (TEST_FILE run)\n' "$total_passed" "$TEST_FILE"
+    exit 0
 fi
 
 pin_file="$test_dir/test-count.txt"

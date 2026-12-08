@@ -5,6 +5,7 @@
 #   scripts/ci-local.sh                 everything
 #   scripts/ci-local.sh --fast          hygiene + format + build (the pre-commit set)
 #   scripts/ci-local.sh --install-hooks point git at .githooks and exit
+#   scripts/ci-local.sh --list          print the step ids, one per line
 #
 # Every step runs even after an earlier one fails, and the summary lists all
 # of them. A required tool that is missing is a FAIL, never a skip: a gate that
@@ -14,25 +15,33 @@ set -uo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root" || exit 1
 
+STEP_IDS=(hygiene format build build-id tests no-gpu visual env gpu-test-count gpu-tests gpu-build shellcheck yamllint markdownlint launcher-tests script-lock extra-tests ec2-selftest claims fixtures docs action-pins)
+
 mode=full
-case "${1:-}" in
-    "") ;;
-    --fast) mode=fast ;;
-    --install-hooks)
-        git config core.hooksPath .githooks
-        echo "ci-local: hooks enabled (pre-commit: --fast, pre-push: full)."
-        echo "ci-local: disable with: git config --unset core.hooksPath"
-        exit 0
-        ;;
-    -h | --help)
-        sed -n '2,10p' "$0"
-        exit 0
-        ;;
-    *)
-        echo "ci-local: unknown flag $1" >&2
-        exit 2
-        ;;
-esac
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --fast) mode=fast ;;
+        --install-hooks)
+            git config core.hooksPath .githooks
+            echo "ci-local: hooks enabled (pre-commit: --fast, pre-push: full)."
+            echo "ci-local: disable with: git config --unset core.hooksPath"
+            exit 0
+            ;;
+        --list)
+            printf '%s\n' "${STEP_IDS[@]}"
+            exit 0
+            ;;
+        -h | --help)
+            sed -n '1d;/^#/!q;p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "ci-local: unknown flag $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
 
 # uv's installer puts it in ~/.local/bin, which may not be on PATH in a git hook
 # or a shell whose rc file the installer was told not to edit.
@@ -46,8 +55,30 @@ export MOJO
 RESULTS=()
 failures=0
 step() {
-    local label="$1"
-    shift
+    if [ "$#" -lt 3 ]; then
+        echo "ci-local: step needs an id, label, and command" >&2
+        RESULTS+=("FAIL  malformed step call")
+        failures=$((failures + 1))
+        return 1
+    fi
+    local id="$1"
+    local label="$2"
+    local valid_id=false
+    local known_id
+    for known_id in "${STEP_IDS[@]}"; do
+        if [ "$id" = "$known_id" ]; then
+            valid_id=true
+            break
+        fi
+    done
+    if [ "$valid_id" != true ]; then
+        printf "ci-local: invalid step id '%s'\n" "$id" >&2
+        RESULTS+=("FAIL  invalid step id '$id'")
+        failures=$((failures + 1))
+        return 1
+    fi
+    # The stable id is consumed here; issue #115 will use it for --only.
+    shift 2
     printf '\n==> %s\n' "$label"
     if "$@"; then
         RESULTS+=("PASS  $label")
@@ -83,7 +114,7 @@ check_build_id() {
     bash scripts/check_build_id.sh
 }
 shell_lint() {
-    need shellcheck && shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh .githooks/*
+    need shellcheck && shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh scripts/review/*.sh .githooks/*
 }
 yaml_lint() {
     need uv && uv run --frozen --only-group lint yamllint --strict .github
@@ -119,35 +150,35 @@ docs_build() {
     need mdbook && mdbook build && python3 scripts/check_links.py
 }
 
-step "hygiene (secrets, employer name)" hygiene
-step "mojo format" fmt_check
-step "build -Werror" build
+step hygiene "hygiene (secrets, employer name)" hygiene
+step format "mojo format" fmt_check
+step build "build -Werror" build
 if [ "$mode" = full ]; then
-    step "embedded build commit" check_build_id
-    step "tests (count pinned)" bash scripts/run-tests.sh
-    step "--device gpu without a GPU fails cleanly" bash scripts/check_no_gpu.sh
-    step "--visual-interval errors before model loading" bash scripts/check_visual.sh
-    step "MOJO_DLLM_* variables reach run" bash scripts/check_env.sh
-    step "GPU test count matches its pin" bash scripts/check_gpu_test_count.sh
+    step build-id "embedded build commit" check_build_id
+    step tests "tests (count pinned)" bash scripts/run-tests.sh
+    step no-gpu "--device gpu without a GPU fails cleanly" bash scripts/check_no_gpu.sh
+    step visual "--visual-interval errors before model loading" bash scripts/check_visual.sh
+    step env "MOJO_DLLM_* variables reach run" bash scripts/check_env.sh
+    step gpu-test-count "GPU test count matches its pin" bash scripts/check_gpu_test_count.sh
     gpus="$(nvidia-smi -L 2>/dev/null)"
     if grep -q '^GPU ' <<<"$gpus"; then
-        step "GPU tests (count pinned)" bash scripts/run-gpu-tests.sh
+        step gpu-tests "GPU tests (count pinned)" bash scripts/run-gpu-tests.sh
     else
         # CI builds the suite on its GPU-less runner; so does a machine without a GPU.
-        step "GPU test suite builds" bash scripts/build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu
+        step gpu-build "GPU test suite builds" bash scripts/build.sh tests/gpu/test_gpu.mojo build/tests/test_gpu
         RESULTS+=("SKIP  GPU tests (no NVIDIA GPU on this machine; nothing was checked)")
     fi
-    step "shellcheck" shell_lint
-    step "yamllint" yaml_lint
-    step "markdownlint" md_lint
-    step "launcher tests" launcher_tests
-    step "launcher script lock is current" script_lock
-    step "tests that need the fixtures and lint groups" bash scripts/run_extra_group_tests.sh
-    step "EC2 scripts self-test (stub aws, no account)" ec2_selftest
-    step "published numbers match their evidence (tables, GSM8K and checker self-tests)" claims
-    step "fixtures match their generators" fixtures_match
-    step "docs build + links" docs_build
-    step "action pins match their tags" action_pins
+    step shellcheck "shellcheck" shell_lint
+    step yamllint "yamllint" yaml_lint
+    step markdownlint "markdownlint" md_lint
+    step launcher-tests "launcher tests" launcher_tests
+    step script-lock "launcher script lock is current" script_lock
+    step extra-tests "tests that need the fixtures and lint groups" bash scripts/run_extra_group_tests.sh
+    step ec2-selftest "EC2 scripts self-test (stub aws, no account)" ec2_selftest
+    step claims "published numbers match their evidence (tables, GSM8K and checker self-tests)" claims
+    step fixtures "fixtures match their generators" fixtures_match
+    step docs "docs build + links" docs_build
+    step action-pins "action pins match their tags" action_pins
 fi
 
 printf '\n==> summary (%s)\n' "$mode"

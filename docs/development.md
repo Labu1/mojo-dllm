@@ -36,7 +36,7 @@ machine with a GPU, the GPU tests that CI only builds:
 | tests | `scripts/run-tests.sh` | a test fails, a file runs zero tests, the total differs from `tests/test-count.txt`, or a file's count differs from `tests/test-counts.txt` |
 | launcher tests | `uv run --locked --only-group test pytest tests/python -q` | a test of the `./mojo-dllm` launcher fails |
 | script lock | `uv lock --script mojo-dllm --check` | `mojo-dllm.lock` is missing, or the `# dependencies` header of `./mojo-dllm` no longer matches it. After you change the pin, run `uv lock --script mojo-dllm` and commit the lock |
-| shellcheck, yamllint, markdownlint | `shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh .githooks/*`; `uv run --frozen --only-group lint yamllint --strict .github`; `markdownlint-cli2 "*.md" "docs/**/*.md" "assets/*.md" ".github/*.md" "#node_modules"` | any of the three reports a finding |
+| shellcheck, yamllint, markdownlint | `shellcheck --severity=warning scripts/*.sh scripts/ec2/*.sh scripts/review/*.sh .githooks/*`; `uv run --frozen --only-group lint yamllint --strict .github`; `markdownlint-cli2 "*.md" "docs/**/*.md" "assets/*.md" ".github/*.md" "#node_modules"` | any of the three reports a finding |
 | claims | `uv run --no-project python scripts/bench_table.py --check` | a table in the README, `docs/benchmarks.md` or `docs/correctness.md` differs from what `bench/results`, `bench/parity`, `bench/quality` and `bench/eval` render (a missing table marker, target file or quality or eval evidence passes, [#141](https://github.com/dllm-labs/mojo-dllm/issues/141); an unknown mode exits 0, [#142](https://github.com/dllm-labs/mojo-dllm/issues/142)) |
 | docs | `mdbook build` + `scripts/check_links.py` | a relative link is broken |
 | action pins | `scripts/verify-action-pins.sh` (needs an authenticated `gh`) | a pinned SHA is not the tag its comment names, or the TruffleHog `version` input is missing or is not that tag without the `v` ([#146](https://github.com/dllm-labs/mojo-dllm/issues/146)) |
@@ -53,6 +53,10 @@ GitHub's runners have no GPU, so CI builds the GPU suite without running it.
 `ci-local.sh` runs it when `nvidia-smi` lists a GPU and otherwise builds it and
 prints a `SKIP` line for the run, never a `PASS`; `run-gpu-tests.sh` on its own exits 1 without a
 GPU.
+
+`scripts/ci-local.sh --list` prints the id of each step, one per line, and
+`scripts/ci-local.sh --help` shows the options. The script rejects an
+argument it does not know.
 
 The launcher tests run `pytest -rs`, so every skip is listed in the summary,
 and `tests/python/skip_policy.py` fails the run on a skip that
@@ -71,6 +75,11 @@ The test count is pinned because Mojo's `TestSuite` exits 0 after running zero
 tests. If you add tests, run `UPDATE_TEST_COUNT=1 scripts/run-tests.sh` (for
 `tests/gpu/`, `UPDATE_TEST_COUNT=1 scripts/run-gpu-tests.sh`) and commit the
 new count with them.
+
+`TEST_FILE=tests/test_args.mojo scripts/run-tests.sh` builds and runs one file
+and prints `pin NOT checked (TEST_FILE run)`. Relative paths start at the
+repository root. Run the full script before pushing to check the total and
+per-file counts.
 
 ## Tests
 

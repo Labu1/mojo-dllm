@@ -6,6 +6,8 @@ semantic versioning (0.y: minor bumps may break things).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Added
 
 - `scripts/ec2/` runs the DiffusionGemma-26B CPU parity on one temporary EC2 instance and terminates the instance when

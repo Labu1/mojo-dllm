@@ -243,3 +243,7 @@ summarized in NOTICE. LLaDA is by GSAI-ML and released under MIT. Dream-v0 is by
 Dream-org and released under Apache-2.0. DiffuCoder-7B-cpGRPO carries Apple's
 `apple-amlr` license and is not bundled (see the
 [quick start](docs/quickstart.md)).
+
+---
+
+To cite this project: Rotariu, V. (2026). *mojo-dllm* [Computer software]. <https://github.com/dllm-labs/mojo-dllm>
